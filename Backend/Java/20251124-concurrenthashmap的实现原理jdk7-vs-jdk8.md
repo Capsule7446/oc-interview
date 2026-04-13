@@ -1,246 +1,68 @@
 ---
-aliases:
-  - "ConcurrentHashMap的实现原理（JDK7 vs JDK8）？"
+aliases: ["ConcurrentHashMap 的實現原理：JDK 7 vs JDK 8"]
 group: "Java"
-subGroup: "并发编程"
-scope: "理论考题"
-tags: []
+subGroup: "並發編程"
+scope: "概念題"
+tags: ["ConcurrentHashMap", "Java Concurrency", "Locking", "CAS", "JDK 7", "JDK 8"]
 level: "Senior"
+complexity: "Complex"
 status: "未驗證"
 date: 2025-11-24
 ---
 
 # 問題
 
-> ConcurrentHashMap的实现原理（JDK7 vs JDK8）？
+> ConcurrentHashMap 的實現原理：JDK 7 vs JDK 8
 
 # 出題意圖
 
-(待補充)
-
-# 相似題目
-
-- [[20251121-工厂模式详解简单工厂工厂方法抽象工厂]]
-- [[20251121-java-21虚拟线程virtual-threads原理与应用]]
-- [[20251121-hashmap底层原理详解jdk7-vs-jdk8]]
-
-# 思路
-
-## 核心困難
-
-(待補充)
-
-## 核心思路
-
-(待補充)
-
-## 整體思路
-
-(待補充)
+考查面試者對 Java 並發容器底層實現及其演進的理解。重點在於理解如何通過「減小鎖粒度」來提升並發性能，以及 JDK 8 捨棄分段鎖改用 CAS + synchronized 的原因。
 
 # 答案
 
-## JDK 7 实现：分段锁（Segment）
+ConcurrentHashMap 是線程安全的哈希表。它從 JDK 7 到 8 經歷了架構上的重大升級。
 
-### 数据结构
+### 1. JDK 7 的實現：分段鎖 (Segmented Lock)
+- **核心架構**：底層是由 `Segment` 數組組成，每個 `Segment` 繼承自 `ReentrantLock`。一個 `Segment` 下面管理著一個 `HashEntry` 數組。
+- **並發原理**：將數據分為多段，每一段配一把鎖。當線程訪問其中一段數據時，其他段的數據仍能被並發訪問。
+- **並發度**：由 `concurrencyLevel` 決定（預設 16）。一旦初始化，並發度無法動態調整。
 
-```
-ConcurrentHashMap
-     │
-     ├── Segment[0] ──→ HashEntry[] ──→ HashEntry ──→ HashEntry
-     │                                     │
-     ├── Segment[1] ──→ HashEntry[]        ▼
-     │                                   (链表)
-     ├── Segment[2] ──→ HashEntry[]
-     │
-     └── ... (默认16个Segment)
-```
+### 2. JDK 8 的實現：CAS + synchronized (Node Lock)
+- **核心架構**：捨棄了 `Segment`，回歸了類似 HashMap 的「數組 + 鏈表 + 紅黑樹」結構。
+- **並發原理**：
+    - **CAS (Compare-And-Swap)**：當桶 (bucket) 為空時，使用 CAS 嘗試插入第一個節點。
+    - **synchronized**：如果桶不為空，則鎖住當前桶的**頭節點 (Node)**。
+- **鎖粒度**：從「段 (Segment)」細化到了「桶 (Node)」，並發性能大幅提升。
+- **數據結構提升**：同樣引入了紅黑樹。
 
-### 核心设计
+### 3. 為什麼 JDK 8 捨棄分段鎖？
+1.  **鎖粒度更細**：分段鎖管理的是多個桶，而 JDK 8 管理的是單個桶。
+2.  **空間開銷**：`Segment` 對象本身佔用內存較多。
+3.  **效能優化**：JVM 對 `synchronized` 進行了大量優化（鎖升級、鎖粗化等），在競爭激烈的場景下，`synchronized` 的性能已與 `ReentrantLock` 相當甚至更優。
 
-```java
-// Segment 继承 ReentrantLock
-static final class Segment<K,V> extends ReentrantLock {
-    transient volatile HashEntry<K,V>[] table;
-    transient int count;
-}
+### 4. get() 方法為什麼不需要加鎖？
+ConcurrentHashMap 的 `Node` 中的 `value` 和 `next` 指針都使用了 `volatile` 關鍵字修飾，保證了數據的**可見性**。因此 `get()` 操作不需要加鎖即可讀取到最新的值。
 
-// HashEntry 节点
-static final class HashEntry<K,V> {
-    final int hash;
-    final K key;
-    volatile V value;
-    volatile HashEntry<K,V> next;
-}
-```
+# 思路
 
-### 并发特点
+## 核心問題
+如何在保證線程安全的前提下，儘可能地提高多線程環境下的吞吐量。
 
-- **分段锁**：默认16个Segment，最多支持16个线程并发写
-- **读不加锁**：value 和 next 使用 volatile 保证可见性
-- **写加锁**：只锁定对应的 Segment
+## 核心思路
+1.  **減小鎖粒度**：儘量減少線程爭搶同一把鎖的機會。
+2.  **無鎖化編程**：優先使用 CAS 操作，減少上下文切換。
+3.  **可見性保證**：利用 `volatile` 實現讀操作的無鎖化。
 
-```java
-// put 操作
-public V put(K key, V value) {
-    Segment<K,V> s = segmentFor(hash);
-    return s.put(key, hash, value, false);
-}
+## 完整思路
+面試應對比兩者的物理結構。JDK 7 像是一組獨立的小 HashMap。JDK 8 則是單個大數組。要強調 JDK 8 在並發擴容 (Transfer) 上的巧妙設計，允許多個線程協同擴容，這也是性能提升的關鍵。
 
-// 定位 Segment
-final Segment<K,V> segmentFor(int hash) {
-    return segments[(hash >>> segmentShift) & segmentMask];
-}
-```
+# 相似題
 
-## JDK 8 实现：CAS + synchronized
-
-### 数据结构
-
-```
-ConcurrentHashMap
-     │
-     └── Node[] table
-           │
-           ├── [0] ──→ Node ──→ Node (链表)
-           │
-           ├── [1] ──→ TreeBin ──→ TreeNode (红黑树)
-           │                          │
-           ├── [2] = null             ▼
-           │                       TreeNode
-           └── ...
-```
-
-### 核心设计
-
-```java
-// 普通节点
-static class Node<K,V> {
-    final int hash;
-    final K key;
-    volatile V val;
-    volatile Node<K,V> next;
-}
-
-// 树节点
-static final class TreeNode<K,V> extends Node<K,V> {
-    TreeNode<K,V> parent;
-    TreeNode<K,V> left;
-    TreeNode<K,V> right;
-    TreeNode<K,V> prev;
-    boolean red;
-}
-
-// 重要常量
-static final int TREEIFY_THRESHOLD = 8;   // 树化阈值
-static final int UNTREEIFY_THRESHOLD = 6; // 退化阈值
-static final int MIN_TREEIFY_CAPACITY = 64; // 最小树化容量
-```
-
-### put 操作流程
-
-```java
-final V putVal(K key, V value, boolean onlyIfAbsent) {
-    int hash = spread(key.hashCode());
-    for (Node<K,V>[] tab = table;;) {
-        Node<K,V> f; int n, i, fh;
-
-        // 1. 表为空，初始化
-        if (tab == null || (n = tab.length) == 0)
-            tab = initTable();
-
-        // 2. 桶为空，CAS 插入
-        else if ((f = tabAt(tab, i = (n - 1) & hash)) == null) {
-            if (casTabAt(tab, i, null, new Node<K,V>(hash, key, value)))
-                break;
-        }
-
-        // 3. 正在扩容，帮助迁移
-        else if ((fh = f.hash) == MOVED)
-            tab = helpTransfer(tab, f);
-
-        // 4. 桶不为空，synchronized 加锁
-        else {
-            synchronized (f) {  // 只锁头节点
-                if (fh >= 0) {
-                    // 链表操作
-                } else if (f instanceof TreeBin) {
-                    // 红黑树操作
-                }
-            }
-        }
-    }
-    addCount(1L, binCount);
-    return null;
-}
-```
-
-### get 操作（无锁）
-
-```java
-public V get(Object key) {
-    Node<K,V>[] tab; Node<K,V> e, p; int n, eh; K ek;
-    int h = spread(key.hashCode());
-
-    if ((tab = table) != null && (n = tab.length) > 0 &&
-        (e = tabAt(tab, (n - 1) & h)) != null) {
-
-        // 直接命中
-        if ((eh = e.hash) == h) {
-            if ((ek = e.key) == key || (ek != null && key.equals(ek)))
-                return e.val;
-        }
-        // 红黑树查找
-        else if (eh < 0)
-            return (p = e.find(h, key)) != null ? p.val : null;
-        // 链表查找
-        while ((e = e.next) != null) {
-            if (e.hash == h && ((ek = e.key) == key || key.equals(ek)))
-                return e.val;
-        }
-    }
-    return null;
-}
-```
-
-## JDK 7 vs JDK 8 对比
-
-| 特性 | JDK 7 | JDK 8 |
-|------|-------|-------|
-| 数据结构 | Segment + HashEntry数组 + 链表 | Node数组 + 链表/红黑树 |
-| 锁粒度 | Segment（分段锁） | 单个桶（头节点） |
-| 锁实现 | ReentrantLock | CAS + synchronized |
-| 并发度 | 固定（默认16） | 动态（等于桶数量） |
-| 查询复杂度 | O(n) | O(log n)（红黑树） |
-| 扩容 | 每个Segment独立扩容 | 多线程协助扩容 |
-
-## 扩容机制（JDK 8）
-
-```java
-// 扩容时的特殊节点
-static final class ForwardingNode<K,V> extends Node<K,V> {
-    final Node<K,V>[] nextTable;
-    // hash = MOVED = -1，表示正在迁移
-}
-
-// 多线程协助扩容
-private final void transfer(Node<K,V>[] tab, Node<K,V>[] nextTab) {
-    // 将桶分配给多个线程处理
-    // 每个线程负责一段连续的桶
-}
-```
-
-## 常见问题
-
-**Q: 为什么 JDK 8 放弃分段锁？**
-- 分段锁粒度固定，并发度有上限
-- 红黑树需要更细粒度的锁控制
-- synchronized 在 JDK 6+ 已经优化
-
-**Q: 为什么 get 不需要加锁？**
-- Node 的 val 和 next 使用 volatile 修饰
-- tabAt() 使用 Unsafe.getObjectVolatile() 保证可见性
+- [[20251121-hashmap底层原理详解jdk7-vs-jdk8|HashMap 底层原理详解：JDK 7 vs JDK 8]]
+- [[20251121-cas原理及aba问题详解|CAS 原理及 ABA 问题详解]]
 
 # 衍生問題
 
-- (待補充)
+- ConcurrentHashMap 的並發擴容是怎麼做的？（提示：協助擴容 HelpTransfer）
+- 為什麼 ConcurrentHashMap 不允許 Key 或 Value 為 null？
+- `size()` 方法是如何實現的？（提示：CounterCell 累加）
