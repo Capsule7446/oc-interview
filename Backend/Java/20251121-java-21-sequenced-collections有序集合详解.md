@@ -1,609 +1,109 @@
 ---
-aliases:
-  - "Java 21 Sequenced Collections（有序集合）详解"
+aliases: ["Java 21 Sequenced Collections（有序集合）詳解"]
 group: "Java"
-subGroup: "Java21新特性"
-scope: "理论考题"
-tags: []
+subGroup: "Java 集合"
+scope: "概念題"
+tags: ["Java 21", "Sequenced Collections", "List", "Map", "Set"]
 level: "Mid"
+complexity: "Complex"
 status: "未驗證"
 date: 2025-11-21
 ---
 
 # 問題
 
-> Java 21 Sequenced Collections（有序集合）详解
+> Java 21 Sequenced Collections（有序集合）詳解
 
 # 出題意圖
 
-(待補充)
-
-# 相似題目
-
-- [[20251121-工厂模式详解简单工厂工厂方法抽象工厂]]
-- [[20251121-java-21虚拟线程virtual-threads原理与应用]]
-- [[20251121-hashmap底层原理详解jdk7-vs-jdk8]]
-
-# 思路
-
-## 核心困難
-
-(待補充)
-
-## 核心思路
-
-(待補充)
-
-## 整體思路
-
-(待補充)
+考察面試者對 Java 21 新特性的關注程度，特別是針對集合框架長期以來 API 不統一（獲取首尾元素方式各異）的痛點。這反映了面試者是否具備跟進語言演進、優化代碼可讀性與統一性的意識。
 
 # 答案
 
-## 一、为什么需要Sequenced Collections？
+## 一、 為什麼需要 Sequenced Collections？
 
-### 问题背景
+在 Java 21 之前，Java 集合框架雖然有「有序」的概念（如 `List`、`Deque`、`LinkedHashSet`），但缺乏統一的 API 來訪問首尾元素：
+- **List**: `list.get(0)`, `list.get(list.size() - 1)`
+- **Deque**: `deque.getFirst()`, `deque.getLast()`
+- **SortedSet**: `set.first()`, `set.last()`
+- **LinkedHashMap**: 獲取最後一個元素極其繁瑣（需要遍歷或利用 Iterator）。
 
-在Java 21之前，集合框架中缺乏统一的方式来访问集合的**第一个**和**最后一个**元素。
+這種不一致性增加了學習成本，且在處理泛型集合時難以編寫通用的有序操作代碼。
 
+## 二、 核心接口體系
+
+Java 21 引入了三個核心接口來統一有序集合的操作：
+
+### 1. SequencedCollection
+定義了對有序集合的首尾操作：
+- `addFirst(E)`, `addLast(E)`
+- `getFirst()`, `getLast()`
+- `removeFirst()`, `removeLast()`
+- `reversed()`: 返回集合的反轉視圖（View）。
+
+### 2. SequencedSet
+繼承自 `Set` 和 `SequencedCollection`。確保元素唯一的同時維護順序（如 `LinkedHashSet`）。
+
+### 3. SequencedMap
+定義了對有序 Map 的首尾 Entry 操作：
+- `putFirst(K, V)`, `putLast(K, V)`
+- `firstEntry()`, `lastEntry()`
+- `pollFirstEntry()`, `pollLastEntry()`
+- `sequencedKeySet()`, `sequencedValues()`, `sequencedEntrySet()`
+- `reversed()`: 返回 Map 的反轉視圖。
+
+## 三、 反轉視圖 (Reversed View)
+
+`reversed()` 方法是 Java 21 集合框架的一大亮點。它返回的是原集合的一個**視圖**，而非副本：
+- **性能高**：不需要重新分配內存或複製數據。
+- **雙向同步**：對視圖的修改會反映到原集合，反之亦然。
+- **類型安全**：保留了原集合的接口特性。
+
+## 四、 實際應用示範
+
+### 1. 統一的首尾訪問
 ```java
-// 获取第一个和最后一个元素的传统方式
-
-// List：简单
-List<String> list = new ArrayList<>(Arrays.asList("A", "B", "C"));
-String first = list.get(0);
-String last = list.get(list.size() - 1);
-
-// Deque：不同的API
-Deque<String> deque = new ArrayDeque<>(Arrays.asList("A", "B", "C"));
-String first = deque.getFirst();
-String last = deque.getLast();
-
-// SortedSet：更复杂
-SortedSet<String> sortedSet = new TreeSet<>(Arrays.asList("A", "B", "C"));
-String first = sortedSet.first();
-String last = sortedSet.last();
-
-// LinkedHashMap：最复杂
-LinkedHashMap<String, Integer> map = new LinkedHashMap<>();
-map.put("A", 1);
-map.put("B", 2);
-map.put("C", 3);
-String firstKey = map.keySet().iterator().next();  // 获取第一个
-String lastKey = null;
-for (String key : map.keySet()) {  // 遍历到最后一个
-    lastKey = key;
-}
+SequencedCollection<String> list = new ArrayList<>(List.of("A", "B", "C"));
+System.out.println(list.getFirst()); // "A"
+System.out.println(list.getLast());  // "C"
 ```
 
-**问题**：
-- API不统一，每种集合有不同的方法
-- 获取最后一个元素很复杂（尤其是LinkedHashMap）
-- 缺少统一的反向视图
-
-## 二、Sequenced Collections概述
-
-### 新增接口层次结构
-
-```
-                    ┌──────────────────┐
-                    │   Collection     │
-                    └──────────────────┘
-                             ▲
-                             │
-                    ┌────────┴────────┐
-                    │                 │
-         ┌────────────────────┐  ┌──────────────────┐
-         │ SequencedCollection│  │      Map         │
-         └────────────────────┘  └──────────────────┘
-                   ▲                 　　　     ▲
-          ┌────────┴────────┐         　　　    │
-          │                 │    　　　┌────────┴────────┐
-   ┌──────────┐      ┌─────────────┐　 │ SequencedMap   │
-   │   List   │      │ SequencedSet│ 　└────────────────┘
-   └──────────┘      └─────────────┘         　 ▲
-          ▲                 ▲             　 　 │
-          │                 │     　 ┌──────────┴────────┐
-    ArrayList         SortedSet    　│  SequencedSortedSet│
-    LinkedList        LinkedHashSet └─────────────────┘
-                      ...                   ▲
-                                    　       │
-                                       SortedMap
-                                       TreeMap
-                                       LinkedHashMap
-```
-
-### 核心接口
-
-#### 1. SequencedCollection
-
+### 2. 簡化 LRU 緩存邏輯
+利用 `LinkedHashMap`（現在實現了 `SequencedMap`）：
 ```java
-public interface SequencedCollection<E> extends Collection<E> {
-
-    // 获取第一个和最后一个元素
-    E getFirst();
-    E getLast();
-
-    // 添加元素到开头或结尾
-    void addFirst(E e);
-    void addLast(E e);
-
-    // 移除第一个或最后一个元素
-    E removeFirst();
-    E removeLast();
-
-    // 反转视图
-    SequencedCollection<E> reversed();
-}
+SequencedMap<String, String> cache = new LinkedHashMap<>();
+cache.putLast("key1", "val1");
+cache.putLast("key2", "val2");
+// 獲取並移動到末尾（最新訪問）
+String val = cache.remove("key1");
+cache.putLast("key1", val);
+// 移除最舊的元素
+cache.pollFirstEntry();
 ```
 
-#### 2. SequencedSet
+# 思路
 
-```java
-public interface SequencedSet<E>
-    extends Set<E>, SequencedCollection<E> {
+## 核心問題
 
-    @Override
-    SequencedSet<E> reversed();
-}
-```
+理解新接口層次結構（SequencedCollection, SequencedSet, SequencedMap）如何與舊集合兼容；反轉視圖（reversed()）的實現原理（視圖 vs 副本）。
 
-#### 3. SequencedMap
+## 核心思路
 
-```java
-public interface SequencedMap<K, V> extends Map<K, V> {
+現狀問題 -> 新接口架構 -> 核心 API 演示 -> 反轉視圖特性 -> 實際場景。
 
-    // 获取第一个和最后一个Entry
-    Map.Entry<K, V> firstEntry();
-    Map.Entry<K, V> lastEntry();
+## 完整思路
 
-    // 添加或更新第一个和最后一个Entry
-    Map.Entry<K, V> pollFirstEntry();
-    Map.Entry<K, V> pollLastEntry();
+分析 Java 21 之前獲取首尾元素的混亂現狀。介紹新引入的接口體系及其與 List, Deque, LinkedHashMap 的關係。演示 getFirst/addFirst 等統一 API。重點解釋 reversed() 是原集合的「視圖」，修改會雙向同步。最後展示在 LRU 緩存與歷史記錄管理中的應用簡化。
 
-    // 反转视图
-    SequencedMap<K, V> reversed();
+# 相似題
 
-    // 有序的key、value、entry视图
-    SequencedSet<K> sequencedKeySet();
-    SequencedCollection<V> sequencedValues();
-    SequencedSet<Map.Entry<K, V>> sequencedEntrySet();
-}
-```
-
-## 三、使用示例
-
-### 1. SequencedCollection基本使用
-
-```java
-public class SequencedCollectionDemo {
-
-    public static void main(String[] args) {
-        // List实现了SequencedCollection
-        List<String> list = new ArrayList<>();
-        list.add("B");
-        list.add("C");
-
-        // 新API：添加到开头和结尾
-        list.addFirst("A");    // [A, B, C]
-        list.addLast("D");     // [A, B, C, D]
-
-        // 新API：获取第一个和最后一个
-        String first = list.getFirst();  // "A"
-        String last = list.getLast();    // "D"
-
-        // 新API：移除第一个和最后一个
-        list.removeFirst();    // [B, C, D]
-        list.removeLast();     // [B, C]
-
-        // 新API：反转视图
-        SequencedCollection<String> reversed = list.reversed();
-        System.out.println(reversed);  // [C, B]
-
-        // 修改反转视图会影响原集合
-        reversed.addFirst("Z");  // 在reversed的开头添加，相当于在list的末尾添加
-        System.out.println(list);  // [B, C, Z]
-    }
-}
-```
-
-### 2. SequencedSet使用
-
-```java
-public class SequencedSetDemo {
-
-    public static void main(String[] args) {
-        // LinkedHashSet实现了SequencedSet
-        SequencedSet<Integer> set = new LinkedHashSet<>();
-        set.add(2);
-        set.add(3);
-        set.addFirst(1);   // [1, 2, 3]
-        set.addLast(4);    // [1, 2, 3, 4]
-
-        System.out.println("First: " + set.getFirst());  // 1
-        System.out.println("Last: " + set.getLast());    // 4
-
-        // 反转视图
-        SequencedSet<Integer> reversed = set.reversed();
-        System.out.println(reversed);  // [4, 3, 2, 1]
-
-        // 迭代反转视图
-        for (Integer i : reversed) {
-            System.out.print(i + " ");  // 4 3 2 1
-        }
-    }
-}
-```
-
-### 3. SequencedMap使用
-
-```java
-public class SequencedMapDemo {
-
-    public static void main(String[] args) {
-        // LinkedHashMap实现了SequencedMap
-        SequencedMap<String, Integer> map = new LinkedHashMap<>();
-        map.put("B", 2);
-        map.put("C", 3);
-
-        // 新API：添加到开头（Java 21之前很难实现）
-        map.putFirst("A", 1);  // {A=1, B=2, C=3}
-        map.putLast("D", 4);   // {A=1, B=2, C=3, D=4}
-
-        // 新API：获取第一个和最后一个Entry
-        Map.Entry<String, Integer> first = map.firstEntry();
-        System.out.println(first.getKey() + "=" + first.getValue());  // A=1
-
-        Map.Entry<String, Integer> last = map.lastEntry();
-        System.out.println(last.getKey() + "=" + last.getValue());    // D=4
-
-        // 新API：移除并返回第一个Entry
-        Map.Entry<String, Integer> removed = map.pollFirstEntry();
-        System.out.println("Removed: " + removed);  // A=1
-        System.out.println(map);  // {B=2, C=3, D=4}
-
-        // 新API：反转视图
-        SequencedMap<String, Integer> reversed = map.reversed();
-        System.out.println(reversed);  // {D=4, C=3, B=2}
-
-        // 有序的key视图
-        SequencedSet<String> keys = map.sequencedKeySet();
-        System.out.println("Keys: " + keys);  // [B, C, D]
-
-        // 有序的value视图
-        SequencedCollection<Integer> values = map.sequencedValues();
-        System.out.println("Values: " + values);  // [2, 3, 4]
-    }
-}
-```
-
-## 四、反转视图详解
-
-### 反转视图的特性
-
-```java
-List<String> list = new ArrayList<>(Arrays.asList("A", "B", "C"));
-
-// 获取反转视图
-SequencedCollection<String> reversed = list.reversed();
-System.out.println(reversed);  // [C, B, A]
-
-// 特性1：反转视图是原集合的"视图"，不是副本
-reversed.addFirst("D");  // 在reversed的开头添加
-System.out.println(list);  // [A, B, C, D] - 原集合也改变了
-
-// 特性2：双向关联
-list.addLast("E");
-System.out.println(reversed);  // [E, D, C, B, A] - 反转视图也改变了
-
-// 特性3：反转的反转是原集合
-SequencedCollection<String> reversedTwice = reversed.reversed();
-System.out.println(reversedTwice == list);  // true（可能）
-```
-
-### 反转视图的应用
-
-```java
-public class ReversedViewDemo {
-
-    // 场景1：反向遍历
-    public void reverseIteration(List<String> list) {
-        // Java 21之前：使用ListIterator
-        ListIterator<String> it = list.listIterator(list.size());
-        while (it.hasPrevious()) {
-            System.out.println(it.previous());
-        }
-
-        // Java 21：使用reversed()
-        for (String s : list.reversed()) {
-            System.out.println(s);
-        }
-    }
-
-    // 场景2：反向操作队列
-    public void reverseQueue(Deque<String> deque) {
-        SequencedCollection<String> reversed = deque.reversed();
-
-        // 从队尾开始处理
-        while (!reversed.isEmpty()) {
-            String item = reversed.removeFirst();  // 移除队尾元素
-            process(item);
-        }
-    }
-
-    // 场景3：LRU缓存
-    public class LRUCache<K, V> {
-        private final LinkedHashMap<K, V> cache;
-        private final int capacity;
-
-        public LRUCache(int capacity) {
-            this.capacity = capacity;
-            this.cache = new LinkedHashMap<>();
-        }
-
-        public void put(K key, V value) {
-            // 移除旧值（如果存在）
-            cache.remove(key);
-
-            // 添加到末尾（最近使用）
-            cache.putLast(key, value);
-
-            // 超过容量，移除最久未使用的（第一个）
-            if (cache.size() > capacity) {
-                cache.pollFirstEntry();
-            }
-        }
-
-        public V get(K key) {
-            V value = cache.remove(key);
-            if (value != null) {
-                cache.putLast(key, value);  // 移动到末尾
-            }
-            return value;
-        }
-
-        public void printLRU() {
-            // 打印LRU顺序（最久未使用在前）
-            for (K key : cache.sequencedKeySet()) {
-                System.out.println(key);
-            }
-        }
-    }
-}
-```
-
-## 五、性能特性
-
-### 时间复杂度
-
-| 操作 | ArrayList | LinkedList | LinkedHashSet | TreeSet | LinkedHashMap |
-|------|-----------|------------|---------------|---------|---------------|
-| addFirst() | O(n) | O(1) | O(1) | O(log n) | O(1) |
-| addLast() | O(1) | O(1) | O(1) | O(log n) | O(1) |
-| getFirst() | O(1) | O(1) | O(1) | O(log n) | O(1) |
-| getLast() | O(1) | O(1) | O(1) | O(log n) | O(1) |
-| removeFirst() | O(n) | O(1) | O(1) | O(log n) | O(1) |
-| removeLast() | O(1) | O(1) | O(1) | O(log n) | O(1) |
-
-### 使用建议
-
-```java
-// ArrayList：适合读多写少
-List<String> list = new ArrayList<>();
-list.addLast("A");     // 快
-list.removeFirst();    // 慢（需要移动所有元素）
-
-// LinkedList：适合频繁首尾操作
-List<String> list = new LinkedList<>();
-list.addFirst("A");    // 快
-list.removeLast();     // 快
-
-// LinkedHashSet：保持插入顺序的Set
-SequencedSet<String> set = new LinkedHashSet<>();
-set.addFirst("A");     // 快
-set.getLast();         // 快
-
-// TreeSet：自动排序
-SequencedSet<Integer> set = new TreeSet<>();
-set.add(3);
-set.add(1);
-set.add(2);
-System.out.println(set);  // [1, 2, 3] - 自动排序
-```
-
-## 六、实际应用场景
-
-### 场景1：实现双端队列
-
-```java
-public class TaskQueue {
-    private final Deque<Task> queue = new ArrayDeque<>();
-
-    // 高优先级任务加到队首
-    public void addUrgentTask(Task task) {
-        queue.addFirst(task);
-    }
-
-    // 普通任务加到队尾
-    public void addNormalTask(Task task) {
-        queue.addLast(task);
-    }
-
-    // 取出下一个任务
-    public Task nextTask() {
-        return queue.removeFirst();
-    }
-
-    // 查看队首任务
-    public Task peekNext() {
-        return queue.getFirst();
-    }
-
-    // 反向遍历（从队尾到队首）
-    public void printReversed() {
-        for (Task task : queue.reversed()) {
-            System.out.println(task);
-        }
-    }
-}
-```
-
-### 场景2：历史记录管理
-
-```java
-public class BrowserHistory {
-    private final LinkedHashMap<String, String> history = new LinkedHashMap<>();
-    private final int maxSize;
-
-    public BrowserHistory(int maxSize) {
-        this.maxSize = maxSize;
-    }
-
-    public void visit(String url, String title) {
-        // 移除旧记录（如果存在）
-        history.remove(url);
-
-        // 添加到最后（最新）
-        history.putLast(url, title);
-
-        // 超过容量，移除最旧的
-        if (history.size() > maxSize) {
-            history.pollFirstEntry();
-        }
-    }
-
-    public void printHistory() {
-        // 按访问顺序打印（最旧到最新）
-        history.sequencedEntrySet().forEach(entry -> {
-            System.out.println(entry.getValue() + ": " + entry.getKey());
-        });
-    }
-
-    public void printRecentFirst() {
-        // 按访问顺序打印（最新到最旧）
-        history.reversed().sequencedEntrySet().forEach(entry -> {
-            System.out.println(entry.getValue() + ": " + entry.getKey());
-        });
-    }
-
-    public String getMostRecent() {
-        return history.lastEntry().getKey();
-    }
-
-    public String getOldest() {
-        return history.firstEntry().getKey();
-    }
-}
-```
-
-### 场景3：滑动窗口
-
-```java
-public class SlidingWindow<T> {
-    private final Deque<T> window;
-    private final int size;
-
-    public SlidingWindow(int size) {
-        this.size = size;
-        this.window = new ArrayDeque<>(size);
-    }
-
-    public void add(T element) {
-        // 窗口满了，移除最旧的
-        if (window.size() >= size) {
-            window.removeFirst();
-        }
-
-        // 添加新元素
-        window.addLast(element);
-    }
-
-    public T getOldest() {
-        return window.getFirst();
-    }
-
-    public T getNewest() {
-        return window.getLast();
-    }
-
-    public List<T> getAll() {
-        return new ArrayList<>(window);
-    }
-
-    public List<T> getAllReversed() {
-        return new ArrayList<>(window.reversed());
-    }
-}
-
-// 使用：计算移动平均
-SlidingWindow<Integer> window = new SlidingWindow<>(5);
-for (int value : dataStream) {
-    window.add(value);
-    double avg = window.getAll().stream()
-        .mapToInt(Integer::intValue)
-        .average()
-        .orElse(0);
-    System.out.println("Moving average: " + avg);
-}
-```
-
-## 七、迁移指南
-
-### 升级到Java 21
-
-```java
-// 旧代码
-List<String> list = new ArrayList<>();
-String first = list.isEmpty() ? null : list.get(0);
-String last = list.isEmpty() ? null : list.get(list.size() - 1);
-
-// 新代码
-List<String> list = new ArrayList<>();
-String first = list.getFirst();  // 如果为空会抛NoSuchElementException
-String last = list.getLast();
-
-// 安全版本
-String first = list.isEmpty() ? null : list.getFirst();
-String last = list.isEmpty() ? null : list.getLast();
-
-// 旧代码：获取LinkedHashMap的最后一个key
-String lastKey = null;
-for (String key : map.keySet()) {
-    lastKey = key;
-}
-
-// 新代码
-String lastKey = map.lastEntry().getKey();
-```
-
-## 扩展问题
-
-**Q1: 为什么ArrayList.addFirst()是O(n)？**
-A: 需要将所有元素后移一位，所以是O(n)。如果频繁addFirst，应使用LinkedList。
-
-**Q2: reversed()返回的是副本还是视图？**
-A: 视图。修改视图会影响原集合，反之亦然。
-
-**Q3: TreeSet的reversed()如何实现？**
-A: TreeSet内部使用红黑树，reversed()返回一个逆序遍历的视图，无需重新排序。
-
-**Q4: 为什么需要SequencedMap而不是直接用List<Entry>？**
-A: SequencedMap保留了Map的语义（key唯一），同时提供了顺序访问能力。
-
-## 最佳实践
-
-1. **选择合适的实现类**：根据操作频率选择ArrayList、LinkedList等
-2. **使用反转视图避免创建副本**：节省内存和时间
-3. **利用统一API**：编写更通用的代码
-4. **注意空集合**：getFirst()和getLast()在空集合上会抛异常
-
-**核心总结**：
-- Sequenced Collections统一了有序集合的API
-- 提供了便捷的首尾元素访问方法
-- 反转视图是高效的视图，不是副本
-- 简化了LRU缓存、历史记录等场景的实现
-- 是Java集合框架的重要改进
+- [[20251121-java-21虚拟线程virtual-threads原理与应用|Java 21 虛擬線程 (Virtual Threads) 原理與應用]]
+- [[20231213-java-集合有哪些有什么区别|Java 集合有哪些？有什麼區別？]]
+- [[20231213-list-和-set-的区别是什么|List 和 Set 的區別是什麼？]]
 
 # 衍生問題
 
-- (待補充)
+- `ArrayList` 的 `addFirst()` 時間複雜度是多少？（提示：O(n)）
+- `reversed()` 返回的視圖在多線程環境下是否安全？
+- 為什麼 `HashSet` 沒有實現 `SequencedSet`？
+- 如何在舊項目中模擬 Sequenced Collections 的功能？
